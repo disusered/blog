@@ -4,6 +4,10 @@ import { canonical, sha256 } from "./publication-hash.ts";
 import { remarkEmbeds } from "./embeds.ts";
 export { sha256 } from "./publication-hash.ts";
 
+const VIDEO_BYTES_MAX = 512 * 1024 * 1024;
+const VIDEO_RESOLUTION_MAX = 7680;
+const VIDEO_DURATION_MS_MAX = 125 * 60 * 1000;
+
 export type Destination = "website" | "atproto" | "bluesky" | "x";
 export interface PublicationProfile {
   id: string;
@@ -21,6 +25,17 @@ export interface PublicXReplyRef {
   parentTweetId: string;
   parentUri: string;
 }
+export interface PublicVideo {
+  path: string;
+  sha256: string;
+  bytes: number;
+  mime: "video/mp4";
+  width: number;
+  height: number;
+  durationMs: number;
+  alt?: string;
+  blueskyPostUrl?: string;
+}
 export interface PublicPost {
   schemaVersion: "polychrome.public-post.v2";
   publication: PublicationProfile;
@@ -32,20 +47,18 @@ export interface PublicPost {
   tags: string[];
   body: string;
   assets: { path: string; sha256: string; hex: string }[];
+  video?: PublicVideo;
   externalUrl?: string;
   blueskyText?: string;
   xText?: string;
   xLinkPlacement?: "reply";
   xReplyUrl?: string;
   feedPresentation?: "native" | "announcement";
-  /** Bluesky thread root and immediate parent when continuing a published thread. */
   reply?: {
     root: PublicReplyRef;
     parent: PublicReplyRef;
   };
-  /** X parent tweet when continuing a published thread on X. */
   xReply?: PublicXReplyRef;
-  /** Names one of `assets` (`assets/<slug>/<name>`) shown as the post's cover. */
   cover?: { name: string; alt: string };
   destinations: Destination[];
 }
@@ -75,6 +88,39 @@ export function publicUrl(value: string, allowHttp = false): URL {
   )
     throw new Error("A public HTTPS URL is required.");
   return url;
+}
+
+function validVideo(value: unknown, slug: string): value is PublicVideo {
+  if (!value || typeof value !== "object") return false;
+  const v = value as Record<string, unknown>;
+  const prefix = `assets/${slug}/`;
+  return (
+    typeof v.path === "string" &&
+    v.path.startsWith(prefix) &&
+    /^[a-zA-Z0-9_-]+\.mp4$/.test(v.path.slice(prefix.length)) &&
+    typeof v.sha256 === "string" &&
+    /^[a-f0-9]{64}$/.test(v.sha256) &&
+    Number.isSafeInteger(v.bytes) &&
+    (v.bytes as number) > 0 &&
+    (v.bytes as number) <= VIDEO_BYTES_MAX &&
+    v.mime === "video/mp4" &&
+    Number.isSafeInteger(v.width) &&
+    (v.width as number) > 0 &&
+    (v.width as number) <= VIDEO_RESOLUTION_MAX &&
+    Number.isSafeInteger(v.height) &&
+    (v.height as number) > 0 &&
+    (v.height as number) <= VIDEO_RESOLUTION_MAX &&
+    Number.isSafeInteger(v.durationMs) &&
+    (v.durationMs as number) > 0 &&
+    (v.durationMs as number) <= VIDEO_DURATION_MS_MAX &&
+    (v.alt === undefined ||
+      (typeof v.alt === "string" && !privateReference(v.alt))) &&
+    (v.blueskyPostUrl === undefined ||
+      (typeof v.blueskyPostUrl === "string" &&
+        /^https:\/\/bsky\.app\/profile\/did:[a-z0-9:._%-]+\/post\/[A-Za-z0-9._~-]+$/.test(
+          v.blueskyPostUrl,
+        )))
+  );
 }
 
 export function validateEnvelope(envelope: PublicationEnvelope): void {
@@ -108,6 +154,11 @@ export function validateEnvelope(envelope: PublicationEnvelope): void {
     (post.cover !== undefined &&
       (typeof post.cover.alt !== "string" ||
         !/^[a-zA-Z0-9_-]+\.(png|jpg|jpeg|gif|webp)$/.test(post.cover.name))) ||
+    (post.video !== undefined && !validVideo(post.video, post.slug)) ||
+    (post.video !== undefined &&
+      post.destinations.includes("website") &&
+      !post.video.blueskyPostUrl &&
+      (!post.destinations.includes("bluesky") || !post.publication.did)) ||
     (post.reply !== undefined &&
       (!validReplyRef(post.reply?.root) ||
         !validReplyRef(post.reply?.parent))) ||
@@ -138,6 +189,7 @@ export function validateEnvelope(envelope: PublicationEnvelope): void {
     post.xText ?? "",
     post.xReplyUrl ?? "",
     post.cover?.alt ?? "",
+    post.video?.alt ?? "",
     ...post.tags,
   ]) {
     if (typeof value !== "string" || privateReference(value))
@@ -174,12 +226,6 @@ function validReplyRef(value: unknown): value is PublicReplyRef {
   );
 }
 
-/**
- * True when public text names a private location. In Markdown bodies a local
- * address is allowed inside fenced code blocks and inline code spans, where it
- * is an example; it is still refused in prose and link destinations. Plain
- * fields refuse it everywhere. Mirrors Red's `withoutCode` rule.
- */
 export function privateReference(text: string, markdown = false): boolean {
   const prose = markdown
     ? text
@@ -228,10 +274,6 @@ export function blueskyKey(envelope: PublicationEnvelope): string {
   );
 }
 
-/**
- * The same Markdown renderer supplies full RSS HTML and portable plain text.
- * Allowlisted bare URLs become iframes in the HTML and stay URLs in the text.
- */
 export async function renderWriting(body: string, site: string) {
   let text = "";
   const renderer = await unified({

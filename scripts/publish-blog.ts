@@ -4,6 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { canonical } from "../src/publication-hash.ts";
 import {
+  blueskyKey,
   documentUri,
   privateReference,
   validateEnvelope,
@@ -43,10 +44,18 @@ export function publicFiles(
     validateEnvelope(approved);
     if (!approved.payload.destinations.includes("website"))
       throw new Error("Website delivery was not selected.");
+    const blueskyEmbedUrl = approved.payload.video
+      ? (approved.payload.video.blueskyPostUrl ??
+        (approved.payload.destinations.includes("bluesky") &&
+        approved.payload.publication.did
+          ? `https://bsky.app/profile/${approved.payload.publication.did}/post/${blueskyKey(approved)}`
+          : undefined))
+      : undefined;
     return renderPost(
       approved.payload,
       approved.payloadSha256,
       approved.payload.publication.did ? documentUri(approved) : undefined,
+      blueskyEmbedUrl,
     );
   }
   const { envelopeSha256, ...core } = envelope;
@@ -79,6 +88,7 @@ function renderPost(
   post: Post | PublicPost,
   payloadSha256: string,
   atUri?: string,
+  blueskyEmbedUrl?: string,
 ): Map<string, Buffer> {
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(post.slug))
     throw new Error("Invalid blog slug.");
@@ -123,14 +133,20 @@ function renderPost(
         }
       : {}),
   };
+  const rewrittenBody =
+    post.schemaVersion === "polychrome.public-post.v2"
+      ? post.body.replaceAll(`./assets/${post.slug}/`, `/assets/${post.slug}/`)
+      : post.body;
+  const renderedBody =
+    blueskyEmbedUrl && !rewrittenBody.includes(blueskyEmbedUrl)
+      ? `${rewrittenBody.trimEnd()}${rewrittenBody.trim() ? "\n\n" : ""}${blueskyEmbedUrl}\n`
+      : rewrittenBody;
   files.set(
     `src/content/blog/${post.slug}.md`,
     Buffer.from(
       `---\n${Object.entries(header)
         .map(([key, value]) => `${key}: ${JSON.stringify(value)}`)
-        .join(
-          "\n",
-        )}\n---\n${post.schemaVersion === "polychrome.public-post.v2" ? post.body.replaceAll(`./assets/${post.slug}/`, `/assets/${post.slug}/`) : post.body}`,
+        .join("\n")}\n---\n${renderedBody}`,
     ),
   );
   for (const asset of post.assets) {
@@ -160,7 +176,6 @@ export async function stage(envelope: Envelope, root: string, apply = false) {
   const missing: [string, Buffer][] = [];
   for (const [path, bytes] of files) {
     const target = join(root, path);
-    // Refuse symlinks in existing ancestors as well as the target.
     let current = resolve(root);
     for (const part of path.split("/")) {
       current = join(current, part);

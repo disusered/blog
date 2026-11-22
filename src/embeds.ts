@@ -9,7 +9,9 @@ type Node = {
 };
 export type EmbedOptions = { site: string; hosts?: typeof EMBED_HOSTS };
 
-/** The frame URL and sandbox for an allowlisted page URL, or nothing. */
+const BLUESKY_DID = /^did:(?:plc:[a-z2-7]{24}|web:[a-zA-Z0-9._:%-]+)$/;
+const BLUESKY_RKEY = /^[a-zA-Z0-9._~-]{1,64}$/;
+
 export function embedFor(
   value: string,
   { site, hosts = EMBED_HOSTS }: EmbedOptions,
@@ -22,7 +24,6 @@ export function embedFor(
   }
   if (url.protocol !== "https:" || url.username || url.password)
     return undefined;
-  // Own demos need their origin to load assets; alert() needs allow-modals.
   if (url.origin === new URL(site).origin)
     return {
       src: url.href,
@@ -47,6 +48,35 @@ export function embedFor(
         }
       : undefined;
   }
+  if (entry.embed === "bluesky") {
+    if (
+      url.hostname === "bsky.app" &&
+      parts.length === 4 &&
+      parts[0] === "profile" &&
+      parts[2] === "post" &&
+      BLUESKY_DID.test(parts[1] ?? "") &&
+      BLUESKY_RKEY.test(parts[3] ?? "")
+    ) {
+      return {
+        src: `https://embed.bsky.app/embed/${parts[1]}/app.bsky.feed.post/${parts[3]}`,
+        sandbox: entry.sandbox,
+      };
+    }
+    if (
+      url.hostname === "embed.bsky.app" &&
+      parts.length === 4 &&
+      parts[0] === "embed" &&
+      parts[2] === "app.bsky.feed.post" &&
+      BLUESKY_DID.test(parts[1] ?? "") &&
+      BLUESKY_RKEY.test(parts[3] ?? "")
+    ) {
+      return {
+        src: `https://embed.bsky.app/embed/${parts[1]}/app.bsky.feed.post/${parts[3]}`,
+        sandbox: entry.sandbox,
+      };
+    }
+    return undefined;
+  }
   const [user, kind, id] = parts;
   return user &&
     id &&
@@ -59,11 +89,6 @@ export function embedFor(
     : undefined;
 }
 
-/**
- * A paragraph holding only a bare URL (an autolink, or a link whose text is its
- * href) on an allowlisted host becomes a sandboxed iframe with a fallback link.
- * The link stays a real text node, so plain-text renderings keep the URL.
- */
 export function remarkEmbeds(options: EmbedOptions) {
   const visit = (node: Node) => {
     for (const child of node.children ?? []) visit(child);

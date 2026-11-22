@@ -18,7 +18,11 @@ import {
   renderWriting,
   validateEnvelope,
   type PublicationEnvelope,
+  type PublicVideo,
 } from "./publication.ts";
+
+const BLUESKY_VIDEO_BYTES_MAX = 300_000_000;
+const BLUESKY_VIDEO_DURATION_MS_MAX = 600_000;
 
 interface RecordProposal<T> {
   collection: string;
@@ -33,14 +37,13 @@ type ReviewedImage = {
 };
 interface PublicationRecords {
   publication?: RecordProposal<PublicationRecord>;
-  /** The worker uploads `reviewedCover` and sets it as `coverImage`. */
   document?: RecordProposal<DocumentRecord> & { reviewedCover?: ReviewedImage };
   bluesky?: RecordProposal<BlueskyRecord> & {
     reviewedImages?: ReviewedImage[];
+    reviewedVideo?: PublicVideo;
   };
 }
 
-/** Builders are deterministic; the authenticated Portal worker owns network writes. */
 export async function buildRecords(
   envelope: PublicationEnvelope,
 ): Promise<PublicationRecords> {
@@ -84,7 +87,6 @@ export async function buildRecords(
           };
           if (cover && !cover.hex)
             throw new Error("The cover must name one of the post's images.");
-          // site.standard.document limits coverImage to 1,000,000 bytes.
           if (cover && cover.hex.length / 2 > 1_000_000)
             throw new Error(
               "The cover image must be under 1 MB for AT Protocol.",
@@ -126,6 +128,9 @@ export async function buildRecords(
             );
           return { ...asset, alt: match[1] };
         });
+  const reviewedVideo = post.video;
+  if (reviewedVideo && reviewedImages.length)
+    throw new Error("Choose either images or a video for this post.");
   if (reviewedImages.length > 4)
     throw new Error("Bluesky supports at most four images per post.");
   const externalUri =
@@ -135,6 +140,14 @@ export async function buildRecords(
       : undefined);
   if (externalUri && reviewedImages.length)
     throw new Error("Choose images or a link card for this Bluesky post.");
+  if (externalUri && reviewedVideo)
+    throw new Error("Choose a video or a link card for this Bluesky post.");
+  if (reviewedVideo) {
+    if (reviewedVideo.bytes > BLUESKY_VIDEO_BYTES_MAX)
+      throw new Error("Bluesky videos must be 300 MB or smaller.");
+    if (reviewedVideo.durationMs > BLUESKY_VIDEO_DURATION_MS_MAX)
+      throw new Error("Bluesky videos must be 10 minutes or shorter.");
+  }
   const record = postSchema.parse({
     $type: "app.bsky.feed.post",
     text,
@@ -168,6 +181,7 @@ export async function buildRecords(
       rkey: blueskyKey(envelope),
       record,
       ...(reviewedImages.length ? { reviewedImages } : {}),
+      ...(reviewedVideo ? { reviewedVideo } : {}),
     },
   };
 }
