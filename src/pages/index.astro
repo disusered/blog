@@ -4,10 +4,9 @@ import Header from "../components/Header.astro";
 import Footer from "../components/Footer.astro";
 import { SITE_TITLE, SITE_DESCRIPTION, IS_PERSONAL } from "../consts";
 import PostStream from "../components/PostStream.astro";
-import { getPosts } from "../posts";
+import { getTags } from "../posts";
 
-const tags = (await getPosts()).map((post) => post.data.tags).flat();
-const uniqueTags = [...new Set(tags)];
+const tags = await getTags();
 ---
 
 <!doctype html>
@@ -49,10 +48,10 @@ const uniqueTags = [...new Set(tags)];
               used) are:
             </p>
             <ul class="tags">
-              {uniqueTags.map((tag?: string) => (
+              {tags.map(({ slug, name }) => (
                 <li>
-                  <a class="tag" href={`/tags/${tag}/`}>
-                    {tag}
+                  <a class="tag" href={`/tags/${slug}/`}>
+                    {name}
                   </a>
                 </li>
               ))}

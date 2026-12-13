@@ -2,11 +2,10 @@
 import BaseHead from "../../components/BaseHead.astro";
 import Header from "../../components/Header.astro";
 import Footer from "../../components/Footer.astro";
-import { getPosts } from "../../posts";
+import { getTags } from "../../posts";
 import { SITE_TITLE, SITE_DESCRIPTION } from "../../consts";
 
-const tags = (await getPosts()).map((post) => post.data.tags).flat();
-const uniqueTags = [...new Set(tags)];
+const tags = await getTags();
 const title = `All Tags | ${SITE_TITLE}`;
 ---
 
@@ -22,10 +21,10 @@ const title = `All Tags | ${SITE_TITLE}`;
         <p>All tags</p>
         <ul class="tags">
           {
-            uniqueTags.map((tag?: string) => (
+            tags.map(({ slug, name }) => (
               <li>
-                <a class="tag" href={`/tags/${tag}/`}>
-                  {tag}
+                <a class="tag" href={`/tags/${slug}/`}>
+                  {name}
                 </a>
               </li>
             ))
